@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>永续合约看盘</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">永续合约看盘</div>
+  <div class="symbol" id="symbol">BTC-USDT-PERP</div>
+  <div class="price"><label>标记价格</label><span id="mark">—</span></div>
+  <div class="stat"><label>指数价格</label><span id="index">—</span></div>
+  <div class="stat"><label>最新成交价</label><span id="last">—</span></div>
+  <div class="stat" title="按这一期到现在的溢价采样算出来的资金费率：正数多头付给空头"><label>预估资金费率</label><span id="estimate">—</span></div>
+  <div class="stat"><label>上次结算的费率</label><span id="last-rate">—</span></div>
+  <div class="stat" title="每天 00:00、08:00、16:00 UTC 结算；括号里是按现在的速度换算的真实时间"><label>下次结算（模拟时间）</label><span id="countdown">—</span></div>
+  <div class="stat"><label>模拟时钟（UTC）</label><span id="clock">—</span></div>
+  <div class="stat"><label>保险基金（USDT）</label><span id="insurance">—</span></div>
+  <div class="stat" title="多仓合计和空仓合计，一定相等（不变量 1）"><label>持仓量 多 / 空（BTC）</label><span id="oi">—</span></div>
+  <div class="recon" id="recon" title="每条命令之后都做一次全量对账（CheckInvariants）">—</div>
+  <div id="conn" class="conn wait"><i></i><span>连接中</span></div>
+</header>
+
+<div id="halted" class="halted" hidden></div>
+
+<nav class="toolbar" aria-label="场景">
+  <button type="button" data-op="crash" class="down-btn" title="现货几分钟内跌 15%，做市商撤掉大部分报价：连环强平、保险基金赔付、ADL，可能还有穿仓">暴跌 −15%</button>
+  <button type="button" data-op="spike" title="大户一笔市价卖单砸穿买盘：最新成交价扎下去，指数和标记价格几乎不动，没人被强平">插针</button>
+  <button type="button" data-op="distort" title="coinbase 接下来 5 分钟报出比真实价格高 25% 的价格：指数价格把它过滤掉">交易所报错价</button>
+  <button type="button" data-op="squeeze" class="up-btn" title="现货几分钟内涨 15%，做市商撤单：空头被连环强平，ADL 减的是赚钱的多头">拉升 +15%</button>
+  <button type="button" data-op="reset" title="从头开始一次新的模拟（同一个种子，同样的操作得到同样的结果）">重置</button>
+  <span class="sep"></span>
+  <button type="button" id="pause" title="暂停模拟时钟，方便对着网页讲">暂停</button>
+  <button type="button" id="step" title="暂停时往前走一个模拟分钟" disabled>单步</button>
+  <span id="scenario" class="scenario"></span>
+  <span id="toast" class="toast" role="status"></span>
+</nav>
+
+<main class="grid">
+  <section class="panel book">
+    <h2>盘口<small id="book-meta">—</small></h2>
+    <div class="cols"><span>价格</span><span>数量</span><span>累计</span></div>
+    <div id="asks" class="side"></div>
+    <div id="spread" class="spread">—</div>
+    <div id="bids" class="side"></div>
+    <h2 class="sub">价格怎么来的</h2>
+    <div id="sources" class="sources"></div>
+    <div id="mark-parts" class="sources"></div>
+  </section>
+
+  <section class="panel chart">
+    <h2>价格（最近几个模拟小时）
+      <span class="legend">
+        <span class="lg index">指数</span>
+        <span class="lg mark">标记</span>
+        <span class="lg last">最新成交</span>
+        <span class="lg dot down">强平多仓</span>
+        <span class="lg dot up">强平空仓</span>
+      </span>
+    </h2>
+    <div id="price-wrap" class="chart-wrap"><canvas id="price-chart" aria-label="价格图"></canvas></div>
+    <h2 class="sub">保险基金（USDT）<small id="insurance-meta"></small></h2>
+    <div id="insurance-wrap" class="chart-wrap small"><canvas id="insurance-chart" aria-label="保险基金曲线"></canvas></div>
+  </section>
+
+  <section class="panel events">
+    <h2>事件流
+      <span class="filters" id="filters">
+        <button type="button" data-filter="all" class="on">全部</button>
+        <button type="button" data-filter="risk">强平</button>
+        <button type="button" data-filter="funding">资金费</button>
+        <button type="button" data-filter="scenario">场景</button>
+      </span>
+    </h2>
+    <div id="events"></div>
+  </section>
+</main>
+
+<section class="accounts">
+  <h2>交易员<small>保证金率 = 维持保证金 ÷ 权益，到 100% 强平；全仓的权益是整个钱包加未实现盈亏，逐仓只看这个仓位的保证金</small></h2>
+  <div id="cards" class="cards"></div>
+  <div id="others" class="others"></div>
+</section>
+
+<footer>
+  <span>引擎、价格服务、模拟行情源都跑在这个进程里：1 个模拟分钟 = <b id="speed">—</b>。每条命令之后全量对账；数据经 Server-Sent Events 每步推送一次，断线自动重连。</span>
+  <span>强平看<b>标记价格</b>（指数、基差、最新成交三个价格取中位数），不看最新成交价。</span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

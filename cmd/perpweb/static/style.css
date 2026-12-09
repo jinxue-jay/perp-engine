@@ -1,0 +1,319 @@
+/* 永续合约看盘的样式：配色、字体、面板沿用迷你交易所的看盘网页（mini-exchange/web/static/style.css）。
+   默认深色，系统是浅色模式时用浅色。上涨、买盘、多头用绿色，下跌、卖盘、空头用红色（加密货币交易所的习惯）。 */
+:root {
+  color-scheme: dark;
+  --bg: #0b0e11;
+  --panel: #12161c;
+  --line: #222932;
+  --text: #e7eaee;
+  --muted: #8a94a0;
+  --up: #16c784;
+  --down: #f0504f;
+  --up-bg: rgba(22, 199, 132, 0.14);
+  --down-bg: rgba(240, 80, 79, 0.14);
+  --accent: #f0b90b;
+  --flash: rgba(240, 185, 11, 0.2);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* 这个网页多出来的几种颜色 */
+  --index: #5aa9ff;                    /* 指数价格的线 */
+  --last: #c3c9d1;                     /* 最新成交价的线 */
+  --insurance: #a78bfa;                /* 保险基金 */
+  --funding: #5aa9ff;                  /* 资金费事件 */
+  --adl: #c084fc;                      /* ADL 标签 */
+  --bankrupt: #ff2d55;                 /* 穿仓 */
+  --chip-bg: rgba(138, 148, 160, 0.16);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f4f5f7;
+    --panel: #ffffff;
+    --line: #e4e7eb;
+    --text: #1b2027;
+    --muted: #6b7581;
+    --up: #0e9f6e;
+    --down: #d9363e;
+    --up-bg: rgba(14, 159, 110, 0.12);
+    --down-bg: rgba(217, 54, 62, 0.12);
+    --flash: rgba(240, 185, 11, 0.25);
+    --index: #2563eb;
+    --last: #4b5563;
+    --insurance: #7c3aed;
+    --funding: #2563eb;
+    --adl: #9333ea;
+    --bankrupt: #be123c;
+    --chip-bg: rgba(107, 117, 129, 0.12);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+}
+
+.up { color: var(--up); }
+.down { color: var(--down); }
+.muted { color: var(--muted); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* 顶栏：交易对、三个价格、资金费率、模拟时钟、保险基金、持仓量、对账、连接状态 */
+header.bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.brand { font-weight: 600; white-space: nowrap; }
+.brand::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.symbol {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.price, .stat { display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+.price label, .stat label { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.stat > span { font-family: var(--mono); white-space: nowrap; }
+#mark { font-size: 20px; font-weight: 600; font-family: var(--mono); line-height: 1.1; }
+.recon { font-size: 12px; white-space: nowrap; }
+.recon .ok { color: var(--up); }
+.recon .bad { color: var(--down); font-weight: 600; }
+.conn { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+.conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.conn.ok i { background: var(--up); box-shadow: 0 0 0 3px var(--up-bg); }
+.conn.wait i { background: var(--accent); }
+.conn.down i { background: var(--down); }
+.conn.paused i { background: var(--accent); box-shadow: 0 0 0 3px var(--flash); }
+
+/* 对账失败：模拟停下，整条红色横幅 */
+.halted {
+  margin: 8px 8px 0;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--down);
+  color: #fff;
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+
+/* 场景按钮 */
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.toolbar button, .filters button {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+.toolbar button:hover:not(:disabled) { border-color: var(--muted); }
+.toolbar button:disabled { opacity: 0.45; cursor: default; }
+.toolbar button.down-btn { color: var(--down); border-color: var(--down-bg); background: var(--down-bg); }
+.toolbar button.up-btn { color: var(--up); border-color: var(--up-bg); background: var(--up-bg); }
+.toolbar button.busy { opacity: 0.6; }
+.toolbar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+.scenario { color: var(--accent); font-weight: 600; }
+.toast { margin-left: auto; color: var(--muted); font-size: 12px; }
+.toast.err { color: var(--down); }
+
+/* 三栏：盘口和价格构成 | 价格图和保险基金 | 事件流 */
+main.grid {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr) 420px;
+  gap: 8px;
+  padding: 8px;
+  height: 640px;
+}
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.panel h2, .accounts h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+}
+.panel h2.sub { border-top: 1px solid var(--line); }
+.panel h2 small, .accounts h2 small { color: var(--muted); font-weight: 400; font-size: 11px; }
+.panel h2 small { margin-left: auto; font-family: var(--mono); }
+
+/* 盘口：每一行背后的色条长度 = 累计数量占比（--w 由脚本设置），从右往左画 */
+.cols, .row { display: grid; grid-template-columns: 1.1fr 1fr 1fr; padding: 1px 12px; }
+.cols { color: var(--muted); font-size: 11px; padding-top: 6px; padding-bottom: 4px; }
+.cols span + span, .row span + span { text-align: right; }
+.row { font: 12px/18px var(--mono); font-variant-numeric: tabular-nums; }
+.book .row { background: linear-gradient(to left, var(--bar) var(--w), transparent var(--w)); }
+.row.bid { --bar: var(--up-bg); }
+.row.ask { --bar: var(--down-bg); }
+.row.bid .px { color: var(--up); }
+.row.ask .px { color: var(--down); }
+.side { height: 142px; flex: none; display: flex; flex-direction: column; overflow: hidden; } /* 7 行 × 20px */
+#asks { justify-content: flex-end; }
+.spread {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.spread b { font: 600 15px var(--mono); }
+.spread span { color: var(--muted); font-size: 11px; }
+.empty { color: var(--muted); padding: 12px; text-align: center; }
+
+/* 价格构成：现货来源 → 指数；P1、P2、P3 → 标记价格 */
+.sources { padding: 6px 12px; font-size: 12px; }
+.sources + .sources { border-top: 1px dashed var(--line); }
+.src { display: grid; grid-template-columns: 4.6em 1fr auto; gap: 6px; align-items: baseline; line-height: 20px; }
+.src .v { font-family: var(--mono); text-align: right; }
+.src .tag { font-size: 11px; color: var(--muted); }
+.src.out .v { color: var(--down); text-decoration: line-through; }
+.src.out .tag { color: var(--down); font-weight: 600; }
+.src.result { border-top: 1px solid var(--line); margin-top: 2px; padding-top: 2px; font-weight: 600; }
+.src.chosen .v { color: var(--accent); font-weight: 600; }
+
+/* 图表 */
+.legend { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px 12px; font-weight: 400; font-size: 11px; color: var(--muted); }
+.lg::before { content: ""; display: inline-block; width: 14px; height: 2px; margin-right: 4px; vertical-align: middle; }
+.lg.index::before { background: var(--index); }
+.lg.mark::before { background: var(--accent); height: 3px; }
+.lg.last::before { background: var(--last); }
+.lg.dot::before { width: 8px; height: 8px; border-radius: 50%; }
+.lg.dot.down::before { background: var(--down); }
+.lg.dot.up::before { background: var(--up); }
+.chart-wrap { flex: 1; position: relative; min-height: 220px; }
+.chart-wrap.small { flex: none; height: 140px; min-height: 0; }
+/* canvas 是"替换元素"，只写 inset: 0 不会被拉伸：必须写明宽高，不然高分屏上会按 2 倍像素尺寸显示、右边被裁掉 */
+.chart-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* 事件流：新的在上面，按种类上色 */
+.filters { margin-left: auto; display: flex; gap: 4px; font-weight: 400; }
+.filters button { padding: 1px 8px; font-size: 12px; color: var(--muted); border-color: transparent; background: none; }
+.filters button.on { color: var(--text); border-color: var(--line); background: var(--bg); }
+#events { flex: 1; overflow-y: auto; }
+.ev { padding: 7px 12px 7px 10px; border-bottom: 1px solid var(--line); border-left: 3px solid var(--muted); }
+.ev .head { display: flex; gap: 6px; align-items: baseline; }
+.ev .t { font-family: var(--mono); color: var(--muted); font-size: 11px; flex: none; }
+.ev .text { flex: 1; }
+.ev .tags { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-left: 4px; }
+.chip {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 17px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ev ul { margin: 4px 0 0; padding: 0 0 0 44px; list-style: none; color: var(--muted); font-size: 12px; }
+.ev li { white-space: pre-wrap; }
+.ev.liquidation { border-left-color: var(--down); }
+.ev.bankruptcy { border-left-color: var(--bankrupt); background: var(--down-bg); }
+.ev.funding { border-left-color: var(--funding); }
+.ev.scenario { border-left-color: var(--accent); }
+.ev.index { border-left-color: var(--index); }
+.ev.error { border-left-color: var(--down); background: var(--down-bg); }
+.chip.k-liquidation { background: var(--down-bg); color: var(--down); }
+.chip.k-bankruptcy { background: var(--bankrupt); color: #fff; }
+.chip.k-funding { color: var(--funding); }
+.chip.k-scenario { background: var(--flash); color: var(--accent); }
+.chip.k-index { color: var(--index); }
+.chip.k-error { background: var(--down); color: #fff; }
+.chip.t-adl { color: var(--adl); }
+.chip.t-pay { color: var(--insurance); }
+.chip.t-ok { color: var(--up); }
+.fresh { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: var(--flash); } to { background: transparent; } }
+
+/* 交易员卡片 */
+.accounts { margin: 0 8px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 8px; padding: 8px; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; background: var(--bg); display: flex; flex-direction: column; gap: 4px; }
+.card.liq { border-color: var(--down); box-shadow: 0 0 0 1px var(--down-bg); }
+.card .top { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.card .name { font-weight: 600; font-size: 14px; }
+.card .pos { font: 600 13px var(--mono); }
+.card .kv { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.card .kv span:first-child { color: var(--muted); }
+.card .kv span:last-child { font-family: var(--mono); text-align: right; }
+.bar-wrap { height: 8px; border-radius: 4px; background: var(--chip-bg); overflow: hidden; margin-top: 2px; }
+.bar-fill { height: 100%; border-radius: 4px; transition: width 0.3s; }
+.badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--chip-bg); color: var(--muted); }
+.badge.liq { background: var(--down-bg); color: var(--down); }
+.badge.rescued { background: var(--up-bg); color: var(--up); }
+.badge.adl { color: var(--adl); }
+.badge.bankrupt { background: var(--bankrupt); color: #fff; }
+.badge.wait { color: var(--accent); }
+.flat { color: var(--muted); font-size: 12px; }
+.others { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 0 12px 10px; color: var(--muted); font-size: 12px; }
+.others b { color: var(--text); font-weight: 600; }
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 2px 16px 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* 窄屏：三栏改成上下排，页面正常滚动，每块给固定高度 */
+@media (max-width: 1100px) {
+  main.grid { grid-template-columns: 270px minmax(0, 1fr); height: auto; }
+  .panel.book { height: 640px; }
+  .panel.chart { height: 640px; }
+  .panel.events { grid-column: 1 / -1; height: 480px; }
+}
+@media (max-width: 760px) {
+  header.bar { gap: 6px 14px; padding: 8px 10px; }
+  .toolbar { padding: 8px 10px; }
+  main.grid { grid-template-columns: minmax(0, 1fr); }
+  .panel.book, .panel.chart { height: auto; }
+  .panel.events { grid-column: auto; height: 460px; }
+  .chart-wrap { flex: none; height: 300px; }
+  .chart-wrap.small { height: 140px; }
+  .toast { margin-left: 0; width: 100%; }
+  .ev ul { padding-left: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fresh { animation: none; }
+  .bar-fill { transition: none; }
+}
