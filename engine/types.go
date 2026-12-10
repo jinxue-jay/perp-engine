@@ -38,9 +38,6 @@ const (
 	// 两个相乘再乘 Scale 不能超出 int64，New 会检查，这样名义价值的乘法永远不会溢出。
 	MaxPrice int64 = 1e9
 	MaxQty   int64 = 1e7
-	// MaxFundingRate 是资金费率绝对值的上限 0.75%（设计.md 第 6 节）。price 包算出来的费率不会超过它，
-	// 超过了说明命令有问题，拒绝。
-	MaxFundingRate int64 = 750_000
 	// DefaultLeverage 是没设置过的交易对的杠杆（规则 2）。
 	DefaultLeverage int64 = 20
 )
@@ -88,6 +85,19 @@ func (c SymbolConfig) Scale() int64 {
 		s *= 10
 	}
 	return s
+}
+
+// FundingRateCap 是资金费率绝对值的上限（设计.md 第 6 节），由第 1 档推出来：
+//
+//	上限 = 0.75 × (1 ÷ 第 1 档最大杠杆 − 第 1 档 MMR)，向下取整到 1e-8
+//
+// 1 ÷ 最大杠杆 − MMR 是开满杠杆的新仓位离强平还有多远。上限只取它的 3/4：开满杠杆的仓位按上限付一次资金费，
+// 还剩 1/4 的余量，价格没动就不会只因为资金费被强平。BTC 0.75 × (0.8% − 0.4%) = 0.30%，ETH 0.375%。
+// 两次向下取整（先算 1 ÷ 最大杠杆，再乘 0.75）都让上限变小，偏保守。
+func (c SymbolConfig) FundingRateCap() int64 {
+	t := c.Tiers[0]
+	imr := fixed.Div(RateScale, t.MaxLeverage, fixed.Floor) // 1 ÷ 最大杠杆，单位 1e-8
+	return fixed.MulDiv(imr-t.MMR, 3, 4, fixed.Floor)
 }
 
 // DefaultSymbols 返回设计.md 第 2 节的两个交易对：BTC-USDT-PERP 和 ETH-USDT-PERP。
@@ -171,6 +181,10 @@ func (c SymbolConfig) validate() error {
 		if lo != hi || t.Cum != prev.Cum+lo {
 			return fmt.Errorf("第 %d 档的速算扣除数 %d 让维持保证金不连续", i+1, t.Cum)
 		}
+	}
+	// 放在最后：前面已经检查过第 1 档的最大杠杆 ≥ 1
+	if c.FundingRateCap() <= 0 {
+		return errors.New("第 1 档的 1/最大杠杆 和维持保证金率太接近，资金费率上限算出来是 0")
 	}
 	return nil
 }
@@ -367,6 +381,9 @@ type OpenOrder struct {
 	Qty        int64                `json:"qty"`       // 订单数量（只减仓单被减量时跟着减）
 	Remaining  int64                `json:"remaining"` // 剩余数量；Qty − Remaining 是已经成交的数量
 	ReduceOnly bool                 `json:"reduce_only,omitempty"`
-	Margin     int64                `json:"margin"` // 挂单保证金（规则 9），只减仓单是 0
-	Time       int64                `json:"time"`
+	Margin     int64                `json:"margin"` // 挂单保证金（规则 9）：初始保证金 + 开仓亏损，只减仓单是 0
+	// OpenLossPrice 是下单时按标记价格算好的亏损价差（tick，规则 9）：买单 max(0, 挂单价 − 标记价格)，
+	// 卖单 max(0, 标记价格 − 挂单价)。之后标记价格变了也不重算，挂单保证金才能从订单本身重新算出来（不变量 4）
+	OpenLossPrice int64 `json:"open_loss_price,omitempty"`
+	Time          int64 `json:"time"`
 }

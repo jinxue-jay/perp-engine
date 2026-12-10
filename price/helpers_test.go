@@ -25,6 +25,9 @@ var t0 = utc("2026-11-08 12:00:00")
 // btc 把 BTC 价格换成 tick 数：btc("50,002.5") == 500_025，btc("-2.4") == -24。
 func btc(s string) int64 { return parseDecimal(s, 1) }
 
+// btcCap 是 BTC 的资金费率上限 0.30%（engine.SymbolConfig.FundingRateCap；price 包不依赖引擎，这里直接写数字）。
+const btcCap = 300_000
+
 // pct 把百分数换成 1e-8 单位的比率：pct("0.01") == 10_000（0.01%），pct("-0.75") == -750_000。
 func pct(s string) int64 { return parseDecimal(s, 6) }
 

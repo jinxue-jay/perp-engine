@@ -82,6 +82,7 @@ func newSim(w io.Writer, feed price.FeedConfig) *Sim {
 			s.cfg = c
 		}
 	}
+	s.funding.Cap = s.cfg.FundingRateCap() // 资金费率上限按交易对算（设计.md 第 6 节）
 	return s
 }
 
@@ -194,8 +195,8 @@ func (s *Sim) name(id uint64) string {
 }
 
 // trade 让用户吃单：下一个 IOC 限价单，价格比标记价格差 0.3%（买单高 0.3%、卖单低 0.3%），打印成交均价和手续费。
-// 不用市价单：市价单的挂单保证金按 5% 的保护价算（规则 12），高杠杆的账户会因为保证金不够被拒绝；
-// 真实的高杠杆用户也是这样下单的。reduceOnly 为真时是只减仓单，不占保证金。
+// 下单成本按吃到的每一档算（规则 12.6），比标记价格差的那部分算开仓亏损，所以开仓要比初始保证金多留一点钱。
+// reduceOnly 为真时是只减仓单，不占保证金。
 func (s *Sim) trade(id uint64, side matching.Side, qty int64, reduceOnly bool, what, how string) {
 	limit := fixed.MulDiv(s.mark.Price, engine.RateScale+300_000, engine.RateScale, fixed.Floor)
 	if side == matching.Sell {

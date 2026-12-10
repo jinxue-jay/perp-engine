@@ -119,7 +119,49 @@ func TestRule14_Rejections(t *testing.T) {
 	wantRejected(t, h.funding(BTC, 10_000), "还没有标记价格")
 	h.mark(BTC, btcPx(50_000))
 	wantRejected(t, h.funding("DOGE-USDT-PERP", 10_000), "交易对不存在")
-	wantRejected(t, h.funding(BTC, MaxFundingRate+1), "资金费率超出范围")
-	wantRejected(t, h.funding(BTC, -MaxFundingRate-1), "资金费率超出范围")
-	h.ok(h.funding(BTC, MaxFundingRate)) // 没有仓位：什么都不发生
+	wantRejected(t, h.funding(BTC, 300_001), "资金费率超出范围") // BTC 的上限是 0.30%
+	wantRejected(t, h.funding(BTC, -300_001), "资金费率超出范围")
+	h.ok(h.funding(BTC, 300_000)) // 没有仓位：什么都不发生
+}
+
+// 资金费率上限 = 0.75 × (1 ÷ 第 1 档最大杠杆 − 第 1 档 MMR)（设计.md 第 6 节）：
+// BTC 0.75 × (0.8% − 0.4%) = 0.30%，ETH 0.75 × (1% − 0.5%) = 0.375%。
+func TestRule14_FundingRateCapFromFirstTier(t *testing.T) {
+	syms := DefaultSymbols()
+	want(t, "BTC 的上限", syms[0].FundingRateCap(), 300_000)
+	want(t, "ETH 的上限", syms[1].FundingRateCap(), 375_000)
+
+	// 不能整除时向下取整：第 1 档 30 倍、MMR 1%，0.75 × (3.33333333% − 1%) = 1.74999999%
+	c := syms[0]
+	c.Tiers = []Tier{{50_000 * USDT, 30, 1_000_000, 0}}
+	want(t, "向下取整", c.FundingRateCap(), 1_749_999)
+
+	h := newMarket(t)
+	h.ok(h.funding(ETH, 375_000))
+	wantRejected(t, h.funding(ETH, 375_001), "资金费率超出范围")
+}
+
+// 设计.md 规则 14 的例子：充值 212.5、125 倍，以 50,000.0 买 0.5 BTC，手续费 12.5，钱包 200，IM 200，MM 100。
+// 按上限 0.30% 付 75，权益 125 > 100，还健康；以前的上限 0.75% 要付 187.5，权益剩 12.5，价格没动就被强平——现在这条命令被拒绝。
+func TestRule14_FundingAtCapDoesNotLiquidateFreshMaxLeverage(t *testing.T) {
+	h := newMarket(t)
+	h.deposit(alice, 212_500_000)
+	h.ok(h.setLeverage(alice, BTC, 125))
+	h.open(alice, BTC, buy, btcPx(50_000), 500)
+	want(t, "钱包", h.wallet(alice), 200*USDT)
+
+	before := h.stateWithoutSeq()
+	wantRejected(t, h.funding(BTC, 750_000), "资金费率超出范围")
+	if h.stateWithoutSeq() != before {
+		t.Error("被拒绝的资金费改变了状态")
+	}
+
+	res := h.ok(h.funding(BTC, 300_000))
+	want(t, "付资金费", eventsOf(res, EvFunding)[0].Amount, -75*USDT)
+	if liq := eventsOf(res, EvLiquidation); len(liq) != 0 {
+		t.Fatalf("按上限付一次资金费，开满杠杆的仓位不应该被强平：%+v", liq)
+	}
+	a := h.e.Account(alice)
+	want(t, "权益", a.Equity, 125*USDT)
+	want(t, "维持保证金", a.MaintMargin, 100*USDT)
 }

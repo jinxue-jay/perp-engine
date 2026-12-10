@@ -32,9 +32,9 @@ func Example() {
 
 	var (
 		basis    price.BasisTracker
-		funding  price.FundingTracker
-		index    int64 // 最近一次算出来的指数；0 表示还没有
-		lastRate int64 // 上一期的资金费率；还没结算过是 0
+		funding  = price.FundingTracker{Cap: 300_000} // BTC 的资金费率上限 0.30%
+		index    int64                                // 最近一次算出来的指数；0 表示还没有
+		lastRate int64                                // 上一期的资金费率；还没结算过是 0
 		next     = price.NextFundingTime(start)
 	)
 	for range 2*60*60 + 2 { // 06:00:00 到 08:00:01

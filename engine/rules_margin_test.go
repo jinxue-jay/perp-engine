@@ -17,7 +17,7 @@ func TestSymbols_DefaultsAreValid(t *testing.T) {
 	}
 }
 
-// 参数不合法的交易对要被拒绝：速算扣除数不连续、维持保证金率不小于 1/最大杠杆。
+// 参数不合法的交易对要被拒绝：速算扣除数不连续、维持保证金率不小于 1/最大杠杆、资金费率上限算出来是 0。
 func TestSymbols_ValidateCatchesBadTiers(t *testing.T) {
 	bad := DefaultSymbols()[0]
 	bad.Tiers = append([]Tier(nil), bad.Tiers...)
@@ -30,6 +30,11 @@ func TestSymbols_ValidateCatchesBadTiers(t *testing.T) {
 	bad.Tiers[0].MaxLeverage = 250 // 1/250 = 0.4% 不大于 MMR 0.4%：刚开的仓位就可能不健康
 	if bad.validate() == nil {
 		t.Error("MMR ≥ 1/最大杠杆应该报错")
+	}
+	zeroCap := DefaultSymbols()[0]
+	zeroCap.Tiers = []Tier{{50_000 * USDT, 125, 799_999, 0}} // 1/125 − MMR = 1e-8，资金费率上限 0.75e-8 向下取整是 0
+	if zeroCap.validate() == nil {
+		t.Error("资金费率上限是 0 应该报错")
 	}
 	defer func() {
 		if recover() == nil {
@@ -291,22 +296,23 @@ func TestRule9_OrderMarginReservedAndReleased(t *testing.T) {
 
 	res := h.ok(h.limit(alice, BTC, buy, btcPx(50_000), 100))
 	a := h.e.Account(alice)
-	want(t, "挂单保证金", a.OrderMargin, 250*USDT)
-	want(t, "可用余额", a.Available, 750*USDT)
+	want(t, "挂单保证金", a.OrderMargin, 251*USDT) // IM 250 + maker 手续费 5,000 × 0.02% = 1
+	want(t, "可用余额", a.Available, 749*USDT)
 
 	h.ok(h.limit(bob, BTC, sell, btcPx(50_000), 40)) // 吃掉 0.04，alice 的挂单剩 0.06
 	o, _ := h.e.Order(res.OrderID)
 	want(t, "剩余数量", o.Remaining, 60)
-	want(t, "订单的挂单保证金", o.Margin, 150*USDT)
-	want(t, "账户的挂单保证金", h.e.Account(alice).OrderMargin, 150*USDT)
+	want(t, "订单的挂单保证金", o.Margin, 150_600_000) // IM 150 + 手续费 0.6
+	want(t, "账户的挂单保证金", h.e.Account(alice).OrderMargin, 150_600_000)
 
 	h.ok(h.cancel(alice, res.OrderID))
 	want(t, "撤单以后", h.e.Account(alice).OrderMargin, 0)
 
-	// 向上取整：0.001 BTC @ 50,000.1，7 倍，50.0001 ÷ 7 = 7.14287143 → 7.142872
+	// 向上取整：0.001 BTC @ 50,000.1，7 倍，50.0001 ÷ 7 = 7.14287143 → 7.142872；
+	// 再加开仓亏损 (50,000.1 − 50,000) × 0.001 = 0.0001，maker 手续费 50.0001 × 0.02% = 0.01000002 → 0.010001，合计 7.152973
 	h.ok(h.setLeverage(alice, BTC, 7))
 	h.ok(h.limit(alice, BTC, buy, 500_001, 1))
-	want(t, "向上取整的挂单保证金", h.e.Account(alice).OrderMargin, 7_142_872)
+	want(t, "向上取整的挂单保证金", h.e.Account(alice).OrderMargin, 7_152_973)
 }
 
 // 只减仓单不占保证金。
@@ -339,17 +345,17 @@ func TestRule10And11_AvailableAndWithdrawable(t *testing.T) {
 	h.ok(h.withdraw(alice, 22_500_000))
 	want(t, "钱包", h.wallet(alice), 275*USDT)
 
-	// 用浮盈开仓：再买 0.1 @ 55,000 要占 275，可用余额 500
+	// 用浮盈开仓：再买 0.1 @ 55,000 要占 275 + maker 手续费 1.1，可用余额 500
 	h.ok(h.limit(alice, BTC, buy, btcPx(55_000), 100))
 	a = h.e.Account(alice)
-	want(t, "可用余额", a.Available, 225*USDT)
-	want(t, "可提金额", a.Withdrawable, -275*USDT)
+	want(t, "可用余额", a.Available, 225*USDT-1_100_000)
+	want(t, "可提金额", a.Withdrawable, -275*USDT-1_100_000)
 
 	// 浮亏要算进可提金额：49,000 时 uPnL −100，IM 245
 	h.mark(BTC, btcPx(49_000))
 	a = h.e.Account(alice)
-	want(t, "有浮亏时的可提金额", a.Withdrawable, 275*USDT-100*USDT-245*USDT-275*USDT)
-	want(t, "有浮亏时的可用余额", a.Available, 275*USDT-100*USDT-245*USDT-275*USDT)
+	want(t, "有浮亏时的可提金额", a.Withdrawable, 275*USDT-100*USDT-245*USDT-275*USDT-1_100_000)
+	want(t, "有浮亏时的可用余额", a.Available, 275*USDT-100*USDT-245*USDT-275*USDT-1_100_000)
 }
 
 // 逐仓仓位的保证金已经从钱包转走，可用余额里不再扣它的 IM，也不算它的 uPnL。

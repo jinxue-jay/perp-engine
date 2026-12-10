@@ -68,8 +68,8 @@ func (e *Engine) placeOrder(cmd Command, res *Result) {
 			e.reject(cmd, res, "仓位超过杠杆上限")
 			return
 		}
-		// 12.6 本单的挂单保证金不能超过可用余额
-		margin = initialMargin(m.notional(price, cmd.Qty), p.leverage)
+		// 12.6 下单成本（初始保证金 + 开仓亏损 + 手续费，在订单簿上演一遍算出来）不能超过可用余额
+		margin = m.orderCost(cmd.Side, price, cmd.Qty, tif, p.leverage)
 		if margin > e.available(a) {
 			e.reject(cmd, res, "可用余额不够")
 			return
@@ -84,6 +84,9 @@ func (e *Engine) placeOrder(cmd Command, res *Result) {
 	a = e.account(cmd.UserID)
 	o := &OpenOrder{ID: e.newOrderID(), UserID: a.id, Symbol: sym, Side: cmd.Side, Type: cmd.OrderType, TIF: tif,
 		Price: price, Qty: cmd.Qty, Remaining: cmd.Qty, ReduceOnly: cmd.ReduceOnly, Time: cmd.Time}
+	if !o.ReduceOnly {
+		o.OpenLossPrice = lossGap(o.Side, price, m.mark)
+	}
 	e.setOrderMargin(a, o, margin)
 	e.emit(Event{Type: EvOrderAccepted, UserID: a.id, Symbol: sym, OrderID: o.ID, Side: o.Side, OrderType: o.Type,
 		TIF: tif, Price: price, Qty: o.Qty, ReduceOnly: o.ReduceOnly})
@@ -238,13 +241,63 @@ func (e *Engine) fillOrder(a *account, m *market, o *OpenOrder, q int64) {
 	e.setOrderMargin(a, o, m.orderMargin(o, a.view(o.Symbol).leverage))
 }
 
-// orderMargin 是一个挂单应该占用的保证金（规则 9）：MulDiv(notional(挂单价, 剩余量), 1, 杠杆, Ceil)，只减仓单是 0。
+// orderMargin 是一个挂单应该占用的保证金（规则 9），只减仓单是 0：
+//
+//	初始保证金 MulDiv(notional(挂单价, 剩余量), 1, 杠杆, Ceil)
+//	+ 开仓亏损 notional(亏损价差, 剩余量)
+//	+ 手续费 MulDiv(notional(挂单价, 剩余量), maker 费率, RateScale, Ceil)：挂在簿上的单以后只会作为 maker 成交
+//
+// 亏损价差是下单时记在订单上的（OpenLossPrice），所以只看订单本身就能算出来。
 // 这是简化：不和反方向的仓位抵消，比币安保守。
 func (m *market) orderMargin(o *OpenOrder, leverage int64) int64 {
 	if o.ReduceOnly {
 		return 0
 	}
-	return initialMargin(m.notional(o.Price, o.Remaining), leverage)
+	n := m.notional(o.Price, o.Remaining)
+	return initialMargin(n, leverage) + m.notional(o.OpenLossPrice, o.Remaining) + fee(n, m.cfg.MakerFeeRate)
+}
+
+// orderCost 是规则 12.6 的下单成本：把这一单在订单簿上按价格优先"演"一遍，
+//   - 能立即成交的部分，按吃到的每一档的价格和数量算 初始保证金 + 开仓亏损 + taker 手续费（开仓亏损按当前标记价格）；
+//   - GTC、Post-only 吃不完要挂在簿上的部分，按挂单价算（和规则 9 的挂单保证金一样，手续费按 maker 费率）；
+//     IOC、FOK、市价单吃不完的部分会被撤掉，不算。
+//
+// 引擎是单线程的，检查和撮合之间订单簿不会变，演出来的就是接下来真的会成交的。
+// 自成交保护让成交提前停下时，实际只会更少。按成交价算还有一个好处：卖单吃到比挂单价高的买单时，
+// 逐仓要转进仓位的保证金（按成交价算，规则 8）和手续费都更多，按挂单价算就会少算，钱包会变成负数。
+func (m *market) orderCost(side matching.Side, price, qty int64, tif matching.TimeInForce, leverage int64) int64 {
+	other := matching.Sell // 买单吃卖盘
+	if side == matching.Sell {
+		other = matching.Buy
+	}
+	cost, rest := int64(0), qty
+	for _, l := range m.book.Depth(other, 0) { // 从最好的价格开始
+		if rest == 0 || (side == matching.Buy && l.Price > price) || (side == matching.Sell && l.Price < price) {
+			break // 吃完了，或者这一档超出了限价
+		}
+		q := min(rest, l.Qty)
+		cost += m.fillCost(side, l.Price, q, leverage, m.cfg.TakerFeeRate)
+		rest -= q
+	}
+	if rest > 0 && (tif == matching.GTC || tif == matching.PostOnly) {
+		cost += m.fillCost(side, price, rest, leverage, m.cfg.MakerFeeRate)
+	}
+	return cost
+}
+
+// fillCost 是按价格 p 开 q 要准备的钱：初始保证金 + 开仓亏损 + 手续费（规则 9、12.6），开仓亏损按当前标记价格。
+func (m *market) fillCost(side matching.Side, p, q, leverage, feeRate int64) int64 {
+	n := m.notional(p, q)
+	return initialMargin(n, leverage) + m.notional(lossGap(side, p, m.mark), q) + fee(n, feeRate)
+}
+
+// lossGap 是亏损价差：按 p 成交、马上按标记价格一算，每个步长亏多少 tick。
+// 买单 max(0, p − 标记价格)，卖单 max(0, 标记价格 − p)；成交价比标记价格好的不算（不拿浮盈抵钱）。
+func lossGap(side matching.Side, p, mark int64) int64 {
+	if side == matching.Buy {
+		return max(0, p-mark)
+	}
+	return max(0, mark-p)
 }
 
 // setOrderMargin 把订单占用的保证金改成 margin，同时更新账户的合计。

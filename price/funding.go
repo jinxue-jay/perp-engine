@@ -7,7 +7,6 @@ const (
 	FundingInterval int64 = 8 * 60 * 60 * 1000 // 每 8 小时结算一次（毫秒）：每天 00:00、08:00、16:00 UTC
 	InterestRate    int64 = 10_000             // 利率 0.01%（每 8 小时）
 	PremiumClamp    int64 = 50_000             // "利率 − 平均溢价"最多算 ±0.05%
-	MaxFundingRate  int64 = 750_000            // 资金费率限制在 ±0.75% 之内
 )
 
 // PremiumIndex 计算一次溢价指数，单位 1e-8。每分钟采样一次，交给 FundingTracker.Add。
@@ -49,13 +48,17 @@ func AveragePremium(samples []int64) int64 {
 
 // FundingRate 由平均溢价算资金费率，单位 1e-8：
 //
-//	资金费率 = 平均溢价 + clamp(利率 − 平均溢价, −0.05%, +0.05%)，再限制在 ±0.75% 之内
+//	资金费率 = 平均溢价 + clamp(利率 − 平均溢价, −0.05%, +0.05%)，再限制在 ±cap 之内
 //
 // 平均溢价在 [−0.04%, +0.06%] 里时 clamp 不起作用，资金费率正好是利率 0.01%：合约和现货差不多时，
 // 多头每 8 小时付 0.01% 给空头。超出这个范围时，资金费率 = 平均溢价 ∓ 0.05%，跟着溢价走。
-func FundingRate(avgPremium int64) int64 {
+//
+// cap 是这个交易对的资金费率上限（> 0），由引擎的 SymbolConfig.FundingRateCap 按第 1 档算（BTC 0.30%），
+// price 包不依赖引擎，所以由调用方传进来。
+func FundingRate(avgPremium, cap int64) int64 {
+	mustPositive("资金费率上限", cap)
 	rate := avgPremium + clamp(InterestRate-avgPremium, -PremiumClamp, PremiumClamp)
-	return clamp(rate, -MaxFundingRate, MaxFundingRate)
+	return clamp(rate, -cap, cap)
 }
 
 // Funding 是一期资金费率的计算结果。
@@ -65,12 +68,13 @@ type Funding struct {
 	Samples    int   // 这一期有几个溢价采样
 }
 
-// FundingTracker 累积一期（8 小时）里的溢价采样，结算时算出资金费率。零值就能用。
+// FundingTracker 累积一期（8 小时）里的溢价采样，结算时算出资金费率。用之前要设好 Cap（资金费率上限）。
 //
 // 每分钟 Add 一个 PremiumIndex 的结果；到了结算时间调用 Settle，算出这一期的资金费率并清空，开始下一期。
 // 一期只有几百个采样（8 小时 × 60 = 480），全部存下来，结算时照着公式算，最好懂。
 // （也可以只存 Σ i×溢价 和 n，每来一个采样就知道它的权重是 n+1，O(1) 内存。）
 type FundingTracker struct {
+	Cap     int64   // 资金费率上限（> 0），按交易对设：tracker := price.FundingTracker{Cap: cfg.FundingRateCap()}
 	samples []int64 // 这一期的溢价采样，旧的在前
 }
 
@@ -84,7 +88,7 @@ func (f *FundingTracker) Len() int { return len(f.samples) }
 // 没有采样时按平均溢价 0 算，资金费率就是利率 0.01%。
 func (f *FundingTracker) Estimate() Funding {
 	avg := AveragePremium(f.samples)
-	return Funding{Rate: FundingRate(avg), AvgPremium: avg, Samples: len(f.samples)}
+	return Funding{Rate: FundingRate(avg, f.Cap), AvgPremium: avg, Samples: len(f.samples)}
 }
 
 // Settle 结算这一期：算出资金费率（和 Estimate 一样），然后清空采样，开始下一期。

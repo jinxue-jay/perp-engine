@@ -121,6 +121,7 @@ func New(cfg Config) *Sim {
 			s.sym = c
 		}
 	}
+	s.funding.Cap = s.sym.FundingRateCap() // 资金费率上限按交易对算（设计.md 第 6 节）
 	s.feed = price.NewFeed(price.FeedConfig{
 		Seed: cfg.Seed, Start: cfg.Start, Step: minute, StartPrice: 500_000, // 50,000.0
 		Volatility: 150_000, // 每分钟价格 × (1 + u)，u 在 ±0.15% 里均匀随机：一小时大约波动 0.7%

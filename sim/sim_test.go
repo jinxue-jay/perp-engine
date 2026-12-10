@@ -438,7 +438,7 @@ func TestFundingSettlesEveryEightHours(t *testing.T) {
 			t.Errorf("第 %d 次结算应该在 %s：%s", i+1, want, settlements[i].Text)
 		}
 	}
-	if f != s.settled || f.Time != DefaultStart+10*60*minute || f.Rate != price.FundingRate(f.AvgPremium) || f.Samples != 480 {
+	if f != s.settled || f.Time != DefaultStart+10*60*minute || f.Rate != price.FundingRate(f.AvgPremium, engine.DefaultSymbols()[0].FundingRateCap()) || f.Samples != 480 {
 		t.Errorf("16:00 那一期：480 个采样，费率 = FundingRate(平均溢价)：%+v", s.settled)
 	}
 	if f.Paid < f.Received || f.Paid-f.Received > 20 {

@@ -110,8 +110,8 @@ func TestRule12_ReduceOnlyChecks(t *testing.T) {
 	h.ok(h.limit(alice, BTC, sell, btcPx(52_000), 5)) // 普通卖单也会减仓，占掉 0.005 的额度
 	wantRejected(t, h.reduceOnly(alice, BTC, sell, btcPx(51_000), 6), "只减仓单数量超过可减的数量")
 	h.ok(h.reduceOnly(alice, BTC, sell, btcPx(51_000), 5))
-	// 只有普通卖单占保证金：0.005 × 52,000 = 260 USDT，20 倍是 13
-	want(t, "挂单保证金", h.e.Account(alice).OrderMargin, 13*USDT)
+	// 只有普通卖单占保证金：0.005 × 52,000 = 260 USDT，20 倍是 13，maker 手续费 0.052
+	want(t, "挂单保证金", h.e.Account(alice).OrderMargin, 13_052_000)
 }
 
 // 5. 杠杆上限：假设所有买单都成交、或者所有卖单都成交（含本单），仓位绝对值较大的那个按本单价格算。
@@ -137,13 +137,126 @@ func TestRule12_LeverageCapWorstCase(t *testing.T) {
 	wantRejected(t, h.setLeverage(alice, BTC, 125), "杠杆超过仓位允许的上限")
 }
 
-// 6. 本单的挂单保证金不能超过可用余额，正好相等可以。
+// 6. 下单成本不能超过可用余额，正好相等可以。
 func TestRule12_MarginCheck(t *testing.T) {
 	h := newMarket(t)
-	h.deposit(alice, 250*USDT)
-	h.ok(h.limit(alice, BTC, buy, btcPx(50_000), 100)) // 正好占 250
+	h.deposit(alice, 251*USDT)
+	h.ok(h.limit(alice, BTC, buy, btcPx(50_000), 100)) // 挂在簿上：IM 250 + maker 手续费 1，正好 251
 	wantRejected(t, h.limit(alice, BTC, buy, btcPx(50_000), 1), "可用余额不够")
 	wantRejected(t, h.market(alice, BTC, sell, 1), "可用余额不够") // 卖单也要保证金：不和仓位、反向挂单抵消
+}
+
+// 规则 12.6 的例子：下单成本 = 初始保证金 + 开仓亏损 + 手续费。标记价格 50,000.0，alice 充值 400、125 倍，
+// 簿上只有 bob 的卖单 0.9 BTC @ 52,500.0：用 52,500.0 买 0.9，初始保证金 378 + 开仓亏损 2,250 + 手续费 23.625 > 400，拒绝。
+// 不算开仓亏损的话这单能成交，成交后权益 −1,873，下一次标记价格时保险基金要赔 1,882.62，bob 拿走浮盈。
+func TestRule12_OrderCostIncludesOpenLoss(t *testing.T) {
+	h := newMarket(t)
+	h.deposit(alice, 400*USDT)
+	h.deposit(bob, 10_000*USDT)
+	h.ok(h.setLeverage(alice, BTC, 125))
+	h.ok(h.limit(bob, BTC, sell, btcPx(52_500), 900))
+	before := h.stateWithoutSeq()
+	wantRejected(t, h.limit(alice, BTC, buy, btcPx(52_500), 900), "可用余额不够")
+	wantRejected(t, h.market(alice, BTC, buy, 900), "可用余额不够") // 保护价 52,500.0，同样吃到 bob 的单
+	if h.stateWithoutSeq() != before {
+		t.Error("被拒绝的单改变了状态")
+	}
+
+	// 簿上换成 1 BTC @ 50,000.0：同一张单只吃这一档，初始保证金 360、开仓亏损 0、手续费 22.5，下单成本 382.5，通过
+	h2 := newMarket(t)
+	h2.deposit(alice, 400*USDT)
+	h2.ok(h2.setLeverage(alice, BTC, 125))
+	h2.ok(h2.limit(mm, BTC, sell, btcPx(50_000), 1_000))
+	res := h2.ok(h2.limit(alice, BTC, buy, btcPx(52_500), 900))
+	want(t, "全部成交", res.Status, StatusFilled)
+	res = h2.ok(h2.market(alice, BTC, buy, 1)) // 市价单也只按吃到的那一档算
+	want(t, "市价单成交", res.FilledQty, 1)
+}
+
+// 卖单也算开仓亏损（标记价格以下卖出），逐档按成交价算：簿上买单 0.1 @ 49,000.0、0.1 @ 48,000.0，
+// alice 20 倍用 47,500.0 卖 0.2：第一档 IM 245 + 亏损 100 + 手续费 2.45，第二档 IM 240 + 亏损 200 + 手续费 2.4，合计 789.85。
+// 刚好 789.85 能下，少 1e-6 就不行。
+func TestRule12_OrderCostWalksTheBook(t *testing.T) {
+	setup := func(deposit int64) *harness {
+		h := newMarket(t)
+		h.deposit(alice, deposit)
+		h.ok(h.limit(mm, BTC, buy, btcPx(49_000), 100))
+		h.ok(h.limit(mm, BTC, buy, btcPx(48_000), 100))
+		return h
+	}
+	wantRejected(t, setup(789_850_000-1).limit(alice, BTC, sell, btcPx(47_500), 200), "可用余额不够")
+	h := setup(789_850_000)
+	want(t, "成交", h.ok(h.limit(alice, BTC, sell, btcPx(47_500), 200)).FilledQty, 200)
+}
+
+// IOC 和市价单吃不完的部分会被撤掉，不算进下单成本；GTC 吃不完的要挂单，要算。
+// 簿上只有卖单 0.1 BTC @ 50,000.0，alice 20 倍买 1 BTC：吃到的 0.1 是 IM 250 + 亏损 0 + taker 手续费 2.5 = 252.5。
+// 充值正好 252.5：IOC 和市价单都能下、成交 0.1；GTC 剩下的 0.9 还要 IM 2,250 + maker 手续费 9，拒绝。
+func TestRule12_OrderCostIgnoresIOCRemainder(t *testing.T) {
+	setup := func() *harness {
+		h := newMarket(t)
+		h.deposit(alice, 252_500_000)
+		h.ok(h.limit(mm, BTC, sell, btcPx(50_000), 100))
+		return h
+	}
+	h := setup()
+	want(t, "IOC 成交", h.ok(h.limit(alice, BTC, buy, btcPx(50_000), 1_000, matching.IOC)).FilledQty, 100)
+	want(t, "钱包", h.wallet(alice), 250*USDT)
+	h = setup()
+	want(t, "市价单成交", h.ok(h.market(alice, BTC, buy, 1_000)).FilledQty, 100)
+	h = setup()
+	wantRejected(t, h.limit(alice, BTC, buy, btcPx(50_000), 1_000), "可用余额不够")
+}
+
+// 挂在簿上的单按规则 9 冻结开仓亏损和 maker 手续费：亏损价差按下单时的标记价格记在订单上，之后标记价格变了也不重算。
+// 标记价格 50,000.0，挂 0.1 BTC 买单 @ 51,000.0（簿上没有卖单，不会成交）：IM 255 + 亏损 100 + 手续费 1.02 = 356.02。
+func TestRule9_RestingOrderReservesOpenLoss(t *testing.T) {
+	h := newMarket(t)
+	h.deposit(alice, 1_000*USDT)
+	res := h.ok(h.limit(alice, BTC, buy, btcPx(51_000), 100))
+	o, _ := h.e.Order(res.OrderID)
+	want(t, "亏损价差", o.OpenLossPrice, btcPx(1_000))
+	want(t, "挂单保证金", o.Margin, 356_020_000)
+
+	h.mark(BTC, btcPx(50_500)) // 标记价格变了，冻结的不变
+	want(t, "标记价格变了以后", h.e.Account(alice).OrderMargin, 356_020_000)
+
+	h.ok(h.limit(mm, BTC, sell, btcPx(51_000), 40)) // 成交 0.04，剩 0.06：IM 153 + 亏损 60 + 手续费 0.612
+	o, _ = h.e.Order(res.OrderID)
+	want(t, "部分成交以后", o.Margin, 213_612_000)
+}
+
+// 设计.md 规则 12.6 逐仓卖单的例子：标记价格 50,000.0，alice 逐仓 20 倍，簿上有买单 0.042 BTC @ 50,000.0，
+// 她用 47,500.0 卖 0.042。成交价 50,000.0：要转进逐仓仓位 105，手续费 1.05，下单成本 106.05。
+// 充值 100 时拒绝（以前按挂单价只算 99.75，能下，钱包变成 −6.05）；充值 106.05 时能下，钱包正好剩 0。
+func TestRule12_OrderCostIncludesFeeAndFillPrice(t *testing.T) {
+	setup := func(deposit int64) *harness {
+		h := newMarket(t)
+		h.deposit(alice, deposit)
+		h.ok(h.setMode(alice, BTC, Isolated))
+		h.ok(h.limit(mm, BTC, buy, btcPx(50_000), 42))
+		return h
+	}
+	wantRejected(t, setup(100*USDT).limit(alice, BTC, sell, btcPx(47_500), 42), "可用余额不够")
+	wantRejected(t, setup(106_050_000-1).limit(alice, BTC, sell, btcPx(47_500), 42), "可用余额不够")
+
+	h := setup(106_050_000)
+	h.ok(h.limit(alice, BTC, sell, btcPx(47_500), 42))
+	want(t, "逐仓保证金", h.pos(alice, BTC).IsolatedMargin, 105*USDT)
+	want(t, "钱包", h.wallet(alice), 0)
+}
+
+// 挂单以后作为 maker 成交：冻结的是 maker 手续费，成交时扣的也是 maker 手续费，钱包不会变负。
+// alice 逐仓 20 倍挂 0.1 BTC 买单 @ 50,000.0：IM 250 + 手续费 1 = 251，正好充值 251；做市商卖给她以后钱包正好是 0。
+func TestRule9_RestingOrderReservesMakerFee(t *testing.T) {
+	h := newMarket(t)
+	h.deposit(alice, 251*USDT)
+	h.ok(h.setMode(alice, BTC, Isolated))
+	h.ok(h.limit(alice, BTC, buy, btcPx(50_000), 100))
+	want(t, "可用余额", h.e.Account(alice).Available, 0)
+	h.ok(h.limit(mm, BTC, sell, btcPx(50_000), 100))
+	want(t, "逐仓保证金", h.pos(alice, BTC).IsolatedMargin, 250*USDT)
+	want(t, "钱包", h.wallet(alice), 0)
 }
 
 // Post-only 会立即成交就拒绝，不会就挂单。
@@ -269,7 +382,7 @@ func TestRule13_SelfTradePrevention(t *testing.T) {
 	if o, ok := h.e.Order(own); !ok || o.Remaining != 10 {
 		t.Errorf("自己的挂单应该原样不动：%+v", o)
 	}
-	want(t, "挂单保证金只剩卖单的", h.e.Account(alice).OrderMargin, initialMargin(5_010*USDT/10, 20))
+	want(t, "挂单保证金只剩卖单的", h.e.Account(alice).OrderMargin, initialMargin(5_010*USDT/10, 20)+fee(5_010*USDT/10, 20_000))
 }
 
 // 撤单：只能撤自己的单，别人的单也回答"订单不存在"。

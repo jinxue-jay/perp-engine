@@ -33,18 +33,25 @@ func TestRule15_LiquidatesInAccountIDOrder(t *testing.T) {
 	}
 }
 
-// 每次标记价格更新都检查所有有仓位的账户，不只是这个交易对的：carol 用 100 倍市价买 ETH，
-// 在 5% 以内的保护价成交，按标记价格一算就已经穿了；下一条 BTC 的标记价格就会把她强平。
+// 每次标记价格更新都检查所有有仓位的账户，不只是这个交易对的：carol 全仓 100 倍多 BTC 和 ETH，
+// 用只减仓单在低价把 BTC 平掉，亏掉的钱让 ETH 仓位不健康了；下一条 BTC 的标记价格就会把她的 ETH 仓位强平。
+// （以前的写法是用 100 倍在保护价以内高价买进，规则 12.6 算了开仓亏损以后这种单下不进来了。）
 func TestRule15_ChecksAllAccountsNotOnlyThisSymbol(t *testing.T) {
 	h := newMarket(t)
-	h.deposit(carol, 40*USDT)
+	h.deposit(carol, 90*USDT)
+	h.ok(h.setLeverage(carol, BTC, 100))
 	h.ok(h.setLeverage(carol, ETH, 100))
-	h.ok(h.limit(mm, ETH, sell, ethPx(3_140), 100))
-	res := h.ok(h.market(carol, ETH, buy, 100)) // 保护价 3,150，成交在 3,140，手续费 1.57
-	want(t, "成交", res.FilledQty, 100)
-	want(t, "权益", h.e.Account(carol).Equity, 40*USDT-1_570_000-140*USDT) // 不健康，但成交不触发检查
+	h.open(carol, BTC, buy, btcPx(50_000), 100) // 0.1 BTC，手续费 2.5
+	h.open(carol, ETH, buy, ethPx(3_000), 100)  // 1 ETH，手续费 1.5，ETH 的 MM = 15
+	want(t, "钱包", h.wallet(carol), 86*USDT)
 
-	res = h.mark(BTC, btcPx(50_000))
+	// 用只减仓市价单在 49,200.0 平掉 BTC：亏 80，手续费 2.46，钱包剩 3.54 < ETH 的 MM 15。成交不触发检查
+	h.ok(h.limit(mm, BTC, buy, btcPx(49_200), 100))
+	h.ok(h.apply(Command{Type: CmdPlaceOrder, UserID: carol, Symbol: BTC, Side: sell, OrderType: matching.Market,
+		Qty: 100, ReduceOnly: true}))
+	want(t, "权益", h.e.Account(carol).Equity, 3_540_000)
+
+	res := h.mark(BTC, btcPx(50_000))
 	if liq := eventsOf(res, EvLiquidation); len(liq) != 1 || liq[0].UserID != carol {
 		t.Fatalf("BTC 的标记价格更新也应该强平 carol 的 ETH 仓位：%+v", res.Events)
 	}
@@ -147,9 +154,12 @@ func TestRule15_NewBankruptcyAfterRecoveryIsReported(t *testing.T) {
 	h.mark(BTC, btcPx(49_000)) // 不欠钱了
 	want(t, "钱包", h.wallet(alice), 0)
 
-	// 照原样再来一遍：充值 300，50 倍多 0.2 BTC @ 50,000，在 47,700 用只减仓单平掉
+	// 照原样再来一遍：充值 300，标记价格回到 50,000 时 50 倍多 0.2 BTC @ 50,000，跌到 49,000，在 47,700 用只减仓单平掉
+	// （要先回到 50,000：标记价格 49,000 时按 50,000 买，开仓亏损 200，下单成本 400 > 300，下不进来）
 	h.deposit(alice, 300*USDT)
+	h.mark(BTC, btcPx(50_000))
 	h.open(alice, BTC, buy, btcPx(50_000), 200)
+	h.mark(BTC, btcPx(49_000))
 	h.ok(h.limit(mm, BTC, buy, btcPx(47_700), 200))
 	h.ok(h.apply(Command{Type: CmdPlaceOrder, UserID: alice, Symbol: BTC, Side: sell, OrderType: matching.Market,
 		Qty: 200, ReduceOnly: true}))

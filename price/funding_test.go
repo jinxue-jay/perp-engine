@@ -53,7 +53,8 @@ func TestPremiumIndex_PanicsWithoutIndex(t *testing.T) {
 
 // ---------- 资金费率（设计.md 第 6 节）----------
 //
-// 资金费率 = 平均溢价 + clamp(0.01% − 平均溢价, −0.05%, +0.05%)，再限制在 ±0.75% 之内。
+// 资金费率 = 平均溢价 + clamp(0.01% − 平均溢价, −0.05%, +0.05%)，再限制在 ±资金费率上限之内。
+// 上限按交易对算（BTC 0.30%），测试里用 btcCap。
 
 // 规格里的三个例子：平均溢价 0.03% → 0.01%；0.10% → 0.05%；−0.02% → 0.01%。
 func TestFundingRate_SpecExamples(t *testing.T) {
@@ -62,14 +63,14 @@ func TestFundingRate_SpecExamples(t *testing.T) {
 		{"0.10", "0.05"},
 		{"-0.02", "0.01"},
 	} {
-		if got := price.FundingRate(pct(c.avg)); got != pct(c.want) {
+		if got := price.FundingRate(pct(c.avg), btcCap); got != pct(c.want) {
 			t.Errorf("平均溢价 %s%%：资金费率 = %s，应该是 %s%%", c.avg, fmtPct(got), c.want)
 		}
 	}
 }
 
 // 平均溢价在 [−0.04%, +0.06%] 里时，利率差没超过 ±0.05%，资金费率正好是利率 0.01%；
-// 超出以后跟着溢价走（平均溢价 ∓ 0.05%）；最后不超过 ±0.75%。
+// 超出以后跟着溢价走（平均溢价 ∓ 0.05%）；最后不超过 BTC 的上限 ±0.30%。
 func TestFundingRate_ClampAndCap(t *testing.T) {
 	cases := []struct{ name, avg, want string }{
 		{"没有溢价：就是利率", "0", "0.01"},
@@ -78,15 +79,15 @@ func TestFundingRate_ClampAndCap(t *testing.T) {
 		{"合约比现货便宜：空头付钱给多头", "-0.10", "-0.05"},
 		{"利率差正好 −0.05%", "0.06", "0.01"},
 		{"利率差 −0.06%，只算 −0.05%", "0.07", "0.02"},
-		{"正好碰到上限", "0.80", "0.75"},
-		{"超过上限", "0.81", "0.75"},
-		{"远远超过上限", "5", "0.75"},
-		{"正好碰到下限", "-0.80", "-0.75"},
-		{"低于下限", "-0.81", "-0.75"},
-		{"远远低于下限", "-5", "-0.75"},
+		{"正好碰到上限", "0.35", "0.30"},
+		{"超过上限", "0.36", "0.30"},
+		{"远远超过上限", "5", "0.30"},
+		{"正好碰到下限", "-0.35", "-0.30"},
+		{"低于下限", "-0.36", "-0.30"},
+		{"远远低于下限", "-5", "-0.30"},
 	}
 	for _, c := range cases {
-		if got := price.FundingRate(pct(c.avg)); got != pct(c.want) {
+		if got := price.FundingRate(pct(c.avg), btcCap); got != pct(c.want) {
 			t.Errorf("%s：平均溢价 %s%% → 资金费率 %s，应该是 %s%%", c.name, c.avg, fmtPct(got), c.want)
 		}
 	}
@@ -128,7 +129,7 @@ func TestAveragePremium_Rounding(t *testing.T) {
 // 一期 8 小时，每分钟一个采样，480 个都是 0.03% → 平均溢价 0.03%，资金费率 0.01%。
 // 结算以后清空，下一期从头开始；一个采样都没有时按溢价 0 算，资金费率就是利率 0.01%。
 func TestFundingTracker_SettleAndReset(t *testing.T) {
-	var f price.FundingTracker
+	f := price.FundingTracker{Cap: btcCap}
 	for range 480 {
 		f.Add(pct("0.03"))
 	}
@@ -152,7 +153,7 @@ func TestFundingTracker_SettleAndReset(t *testing.T) {
 // 前 4 小时溢价 0，后 4 小时 0.20%：简单平均是 0.10%，但后面的采样权重大，
 // 加权平均 = 0.20% × (241 + … + 480) ÷ (1 + … + 480) = 0.20% × 86,520 ÷ 115,440 = 0.149896%，资金费率 0.099896%。
 func TestFundingTracker_WeightedAverage(t *testing.T) {
-	var f price.FundingTracker
+	f := price.FundingTracker{Cap: btcCap}
 	for i := range 480 {
 		if i < 240 {
 			f.Add(0)
@@ -167,7 +168,7 @@ func TestFundingTracker_WeightedAverage(t *testing.T) {
 
 // Estimate 是"预测资金费率"：按现有的采样算，但不清空。
 func TestFundingTracker_EstimateKeepsSamples(t *testing.T) {
-	var f price.FundingTracker
+	f := price.FundingTracker{Cap: btcCap}
 	f.Add(pct("0.10"))
 	f.Add(pct("0.10"))
 	want := price.Funding{Rate: pct("0.05"), AvgPremium: pct("0.10"), Samples: 2}
@@ -201,4 +202,12 @@ func TestNextFundingTime(t *testing.T) {
 			t.Errorf("NextFundingTime(%s) = %d，应该是 %s（%d）", c.now, got, c.want, utc(c.want))
 		}
 	}
+}
+
+// FundingTracker 必须设上限：上限按交易对算，忘了设就是 bug，结算时直接 panic，不会悄悄用一个默认值。
+func TestFundingTracker_PanicsWithoutCap(t *testing.T) {
+	var f price.FundingTracker
+	f.Add(pct("0.01"))
+	mustPanic(t, "没有设资金费率上限", func() { f.Settle() })
+	mustPanic(t, "上限是 0", func() { price.FundingRate(0, 0) })
 }

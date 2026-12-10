@@ -52,7 +52,7 @@ func TestScenario1_NormalTradingAndFunding(t *testing.T) {
 	if f.Samples != 61 {
 		t.Errorf("07:00–08:00 每分钟一个溢价样本，应该是 61 个，实际 %d", f.Samples)
 	}
-	if f.Rate <= 0 || f.Rate != price.FundingRate(f.AvgPremium) {
+	if f.Rate <= 0 || f.Rate != price.FundingRate(f.AvgPremium, engine.DefaultSymbols()[0].FundingRateCap()) {
 		t.Errorf("合约比现货贵，资金费率应该为正并且等于 FundingRate(平均溢价)：%+v", f)
 	}
 	n := st.Events[engine.EvFunding]

@@ -5,7 +5,7 @@
 SCENARIO ?= all
 SEED ?= 1
 
-.PHONY: test race fuzz sim web vet
+.PHONY: test race fuzz bench sim web vet
 
 test:
 	go test ./...
@@ -15,6 +15,9 @@ race:
 
 fuzz:
 	go test ./engine/ -run '^$$' -fuzz FuzzCommands -fuzztime 60s
+
+bench:
+	go test ./engine/ -run '^$$' -bench BenchmarkMarkPrice -benchmem
 
 sim:
 	go run ./cmd/perpsim -scenario $(SCENARIO) -seed $(SEED)

@@ -115,7 +115,7 @@ func TestProperty_MarkBetweenCandidates(t *testing.T) {
 		in := price.MarkInput{
 			Now:             rng.Int63n(4_000_000_000_000), // 1970 年到 2096 年之间
 			Index:           idx,
-			LastFundingRate: rng.Int63n(2*price.MaxFundingRate+1) - price.MaxFundingRate,
+			LastFundingRate: rng.Int63n(2*btcCap+1) - btcCap,
 			BasisAverage:    idx * (rng.Int63n(401) - 200) / 10_000, // ±2%
 		}
 		if rng.Intn(4) > 0 { // 四分之一的时候还没有成交
@@ -152,12 +152,12 @@ func TestProperty_MarkBetweenCandidates(t *testing.T) {
 }
 
 // 资金费率：
-//   - 总在 ±0.75% 之内，等于 FundingRate(平均溢价)；
+//   - 总在 ±上限之内，等于 FundingRate(平均溢价, 上限)；
 //   - 平均溢价和精确的 1, 2, …, n 加权平均（最后四舍五入）一致，并且在采样的最小值和最大值之间；
 //   - 平均溢价越高，资金费率不会越低。
 func TestProperty_FundingRate(t *testing.T) {
 	rng := rand.New(rand.NewSource(4))
-	var f price.FundingTracker
+	f := price.FundingTracker{Cap: btcCap}
 	for range 2_000 {
 		n := rng.Intn(600) // 有时是 0 个
 		scale := []int64{pct("0.01"), pct("0.1"), pct("1"), pct("100")}[rng.Intn(4)]
@@ -167,10 +167,10 @@ func TestProperty_FundingRate(t *testing.T) {
 			f.Add(samples[j])
 		}
 		got := f.Settle()
-		if got.Rate < -price.MaxFundingRate || got.Rate > price.MaxFundingRate {
-			t.Fatalf("资金费率 %s 超出了 ±0.75%%\n采样：%v", fmtPct(got.Rate), samples)
+		if got.Rate < -btcCap || got.Rate > btcCap {
+			t.Fatalf("资金费率 %s 超出了 ±0.30%%\n采样：%v", fmtPct(got.Rate), samples)
 		}
-		if got.Samples != n || got.Rate != price.FundingRate(got.AvgPremium) {
+		if got.Samples != n || got.Rate != price.FundingRate(got.AvgPremium, btcCap) {
 			t.Fatalf("结算 = %+v，采样数应该是 %d、费率应该是 FundingRate(平均溢价)", got, n)
 		}
 		if want := exactAverage(samples); got.AvgPremium != want {
@@ -183,8 +183,8 @@ func TestProperty_FundingRate(t *testing.T) {
 	for range 100_000 {
 		a := rng.Int63n(2*pct("2")+1) - pct("2")
 		b := a + rng.Int63n(pct("0.1"))
-		if price.FundingRate(a) > price.FundingRate(b) {
-			t.Fatalf("平均溢价 %s ≤ %s，资金费率却是 %s > %s", fmtPct(a), fmtPct(b), fmtPct(price.FundingRate(a)), fmtPct(price.FundingRate(b)))
+		if price.FundingRate(a, btcCap) > price.FundingRate(b, btcCap) {
+			t.Fatalf("平均溢价 %s ≤ %s，资金费率却是 %s > %s", fmtPct(a), fmtPct(b), fmtPct(price.FundingRate(a, btcCap)), fmtPct(price.FundingRate(b, btcCap)))
 		}
 	}
 }

@@ -99,12 +99,12 @@ func TestRule2_LeverageChangeChecksCapAndAvailable(t *testing.T) {
 func TestRule2_LeverageChangeRecomputesOrderMargin(t *testing.T) {
 	h := newMarket(t)
 	h.deposit(alice, 1_000*USDT)
-	h.ok(h.limit(alice, BTC, buy, btcPx(50_000), 100)) // 0.1 BTC，20 倍占 250
-	want(t, "挂单保证金", h.e.Account(alice).OrderMargin, 250*USDT)
+	h.ok(h.limit(alice, BTC, buy, btcPx(50_000), 100)) // 0.1 BTC，20 倍占 250，加 maker 手续费 1
+	want(t, "挂单保证金", h.e.Account(alice).OrderMargin, 251*USDT)
 	h.ok(h.setLeverage(alice, BTC, 10))
-	want(t, "10 倍的挂单保证金", h.e.Account(alice).OrderMargin, 500*USDT)
-	wantRejected(t, h.setLeverage(alice, BTC, 4), "可用余额不够") // 要 1,250
-	want(t, "挂单保证金不变", h.e.Account(alice).OrderMargin, 500*USDT)
+	want(t, "10 倍的挂单保证金", h.e.Account(alice).OrderMargin, 501*USDT) // 手续费和杠杆无关
+	wantRejected(t, h.setLeverage(alice, BTC, 4), "可用余额不够")         // 要 1,251
+	want(t, "挂单保证金不变", h.e.Account(alice).OrderMargin, 501*USDT)
 }
 
 // ---------- 规则 3：仓位 ----------

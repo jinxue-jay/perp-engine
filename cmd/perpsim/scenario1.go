@@ -42,9 +42,9 @@ func scenario1(w io.Writer, seed int64) *Stats {
 	s.account(alice, "alice", 5_000*engine.USDT, 10, engine.Cross)
 	s.account(bob, "bob", 3_000*engine.USDT, 20, engine.Isolated)
 	s.account(carol, "carol", 2_000*engine.USDT, 25, engine.Cross)
-	s.account(dave, "dave", 10_000*engine.USDT, 5, engine.Cross)
+	s.account(dave, "dave", 11_000*engine.USDT, 5, engine.Cross)
 	s.say("开户：做市商 mm1、mm2 各 2,000,000 USDT；alice 5,000（全仓 10 倍）、bob 3,000（逐仓 20 倍）、" +
-		"carol 2,000（全仓 25 倍）、dave 10,000（全仓 5 倍）")
+		"carol 2,000（全仓 25 倍）、dave 11,000（全仓 5 倍）")
 
 	s.onFunding = func(f price.Funding, samples []int64, res engine.Result) { s.explainFunding(f, samples, res) }
 	s.run(at(8, 0, 5), func(now int64) {

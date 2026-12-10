@@ -28,18 +28,20 @@ func startLive(t *testing.T, seed int64) (*Live, context.Context) {
 	return l, ctx
 }
 
-// waitFrame 等到最新一帧满足 cond，最多等 5 秒。
+// waitFrame 等到最新一帧满足 cond；连续 5 秒没有新帧就算失败。
 func waitFrame(t *testing.T, l *Live, what string, cond func(*State) bool) *Frame {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	// 超时只看"有没有进展"：每来一个新帧就重新计时，连续 5 秒没有新帧才算卡住。
+	// 不能给整个等待定一个总时限：go test -race ./... 时几个包一起跑，机器慢了，走几百步就可能超过 5 秒，
+	// 那是慢，不是卡住。
 	for f := l.Latest(); ; f = l.Latest() {
 		if cond(f.State) {
 			return f
 		}
 		select {
 		case <-f.Next():
-		case <-deadline:
-			t.Fatalf("等了 5 秒还没等到：%s", what)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("连续 5 秒没有新帧，模拟卡住了：%s", what)
 		}
 	}
 }

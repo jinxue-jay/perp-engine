@@ -443,11 +443,13 @@ func (s *sim) crash() {
 const crashPlaceholder CommandType = "test_crash"
 
 func (s *sim) funding() {
+	sym := s.symbol()
 	rate := s.rng.Int63n(100_001) - 50_000 // ±0.05%
 	if s.rng.Intn(10) < 3 {
-		rate = s.rng.Int63n(2*MaxFundingRate+1) - MaxFundingRate
+		limit := s.h.e.markets[sym].cfg.FundingRateCap()
+		rate = s.rng.Int63n(2*limit+1) - limit
 	}
-	s.queue = append(s.queue, Command{Type: CmdFunding, Symbol: s.symbol(), FundingRate: rate})
+	s.queue = append(s.queue, Command{Type: CmdFunding, Symbol: sym, FundingRate: rate})
 }
 
 // garbage 是各种不合法的命令，应该全部被拒绝、状态不变。
@@ -461,7 +463,7 @@ func (s *sim) garbage() {
 		{Type: CmdCancelOrder, UserID: u, OrderID: 1 << 40},
 		{Type: CmdWithdraw, UserID: u, Amount: MaxAmount},
 		{Type: CmdMarkPrice, Symbol: BTC, MarkPrice: 0, IndexPrice: 1},
-		{Type: CmdFunding, Symbol: ETH, FundingRate: MaxFundingRate + 1},
+		{Type: CmdFunding, Symbol: ETH, FundingRate: 375_001}, // ETH 的上限是 0.375%
 		{Type: CmdSetLeverage, UserID: u, Symbol: ETH, Leverage: 101},
 		{Type: CmdAdjustMargin, UserID: u, Symbol: BTC, Amount: 0},
 		{Type: "unknown"},

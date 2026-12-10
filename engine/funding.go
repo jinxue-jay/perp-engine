@@ -7,6 +7,8 @@ import "github.com/jinxue-jay/perp-engine/fixed"
 //   - 付款方 MulDiv(…, Ceil)，收款方 MulDiv(…, Floor)，差额（≥ 0）进保险基金，钱不会凭空多出来；
 //   - 全仓仓位从钱包扣或加，逐仓仓位从 IsolatedMargin 扣或加；按账户 ID 顺序处理；
 //   - 结算完立即做一次强平检查（规则 15）：付了资金费可能就不健康了；
+//   - 费率绝对值超过这个交易对的上限（SymbolConfig.FundingRateCap，BTC 0.30%）时拒绝：price 包算出来的不会超过它，
+//     超过了说明命令有问题；
 //   - 命令的时间必须晚于这个交易对上次结算的时间，否则拒绝：价格服务崩溃以后重试、把同一期的 CmdFunding
 //     又发了一遍，用户不会付两次资金费。上次结算的时间在快照里，恢复以后照样能挡住。
 //
@@ -21,7 +23,7 @@ func (e *Engine) funding(cmd Command, res *Result) {
 	case m.mark == 0:
 		e.reject(cmd, res, "还没有标记价格")
 		return
-	case cmd.FundingRate > MaxFundingRate || cmd.FundingRate < -MaxFundingRate:
+	case abs(cmd.FundingRate) > m.cfg.FundingRateCap():
 		e.reject(cmd, res, "资金费率超出范围")
 		return
 	case cmd.Time <= m.fundingTime:
