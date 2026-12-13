@@ -5,7 +5,7 @@
 SCENARIO ?= all
 SEED ?= 1
 
-.PHONY: test race fuzz bench sim web vet
+.PHONY: test race fuzz bench mutate sim web vet
 
 test:
 	go test ./...
@@ -18,6 +18,11 @@ fuzz:
 
 bench:
 	go test ./engine/ -run '^$$' -bench BenchmarkMarkPrice -benchmem
+
+# 变异测试：107 个变异逐个埋入、跑全部测试、改回去，约 18 分钟。只跑一部分：make mutate RUN='^N'
+RUN ?=
+mutate:
+	go run ./tools/mutate -run '$(RUN)'
 
 sim:
 	go run ./cmd/perpsim -scenario $(SCENARIO) -seed $(SEED)

@@ -30,6 +30,7 @@ go test ./...                                                   # 全部测试�
 go test -race ./...                                             # 包括看盘网页的并发测试（make race）
 go test ./engine/ -run '^$' -fuzz FuzzCommands -fuzztime 60s    # 模糊测试（make fuzz）
 go test ./engine/ -run '^$' -bench BenchmarkMarkPrice -benchmem # 强平检查的基准测试（make bench）
+go run ./tools/mutate                                           # 变异测试，107 个，约 18 分钟（make mutate）
 go run ./cmd/perpsim                                            # 三个场景都跑（make sim）
 go run ./cmd/perpsim -scenario crash -seed 7                    # 只跑暴跌那个场景，换一个随机种子（make sim SCENARIO=crash SEED=7）
 go run ./cmd/perpweb                                            # 看盘网页：打开 http://127.0.0.1:18090/（make web）
@@ -174,6 +175,7 @@ ADL 有时会减到做市商（做市商接了很多单，但钱多、有效杠�
 - **变异测试。** 手动往实现里埋典型的 bug（舍入方向反了、破产价格公式错、ADL 排序反了、保险基金没扣、只减仓单没清理……），
   看测试能不能抓到：引擎 77 个全部抓到（[引擎实现.md](docs/引擎实现.md) 第 6 节），价格 30 个全部抓到（[价格与资金费率.md](docs/价格与资金费率.md) 第 8 节）。
   第一轮没抓到的几个（比如权益正好等于维持保证金的边界、IOC 吃不完的部分算不算进下单成本）都补了测试。
+  每个变异的具体改法在 [`tools/mutate/mutants.go`](tools/mutate/mutants.go)，`make mutate` 能当场重跑一遍。
 - **确定性。** 同样的 6,000 条命令在新引擎上重放两遍，每一步的状态哈希和事件都一样；跑到一半的快照（JSON 往返）恢复以后继续执行，
   和不恢复的那条路完全一样。模拟器同样的参数跑两遍，输出逐字节一样。
 - **性能（只测了强平检查）。** `make bench`：N 个账户各有一个仓位，一条标记价格（含一遍强平检查、没人被强平）要多久。
